@@ -1,0 +1,5 @@
+# Ignore generated TLS certificates and private keys (regenerate with certs/generate-certs.sh)
+certs/*.pem
+certs/*.csr
+certs/*.srl
+certs/*.cnf

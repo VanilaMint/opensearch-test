@@ -1,0 +1,102 @@
+# 3-Node OpenSearch Cluster (2 DC + 1 DR) behind HAProxy
+# Stage 2: Node-to-Node mTLS (:9300) + HTTPS with Optional Client TLS (:9200)
+
+services:
+  os-dc1:
+    image: opensearchproject/opensearch:${OPENSEARCH_VERSION}
+    container_name: os-dc1
+    environment:
+      # Heap size from .env (kept small for local laptop testing)
+      - OPENSEARCH_JAVA_OPTS=${OPENSEARCH_JAVA_OPTS}
+      # Stop the Docker entrypoint from modifying our mounted opensearch.yml with demo certs
+      - DISABLE_INSTALL_DEMO_CONFIG=true
+    ulimits:
+      # Required for bootstrap.memory_lock: true (prevents JVM heap from swapping)
+      memlock:
+        soft: -1
+        hard: -1
+      # OpenSearch requires at least 65536 open file descriptors
+      nofile:
+        soft: 65536
+        hard: 65536
+    volumes:
+      - ./config/os-dc1.yml:/usr/share/opensearch/config/opensearch.yml:ro
+      - ./certs:/usr/share/opensearch/config/certs:ro
+      - os-dc1-data:/usr/share/opensearch/data
+    ports:
+      # Direct HTTPS node access for inspection/testing (clients should use HAProxy on 9200)
+      - "9201:9200"
+    networks:
+      - opensearch-net
+
+  os-dc2:
+    image: opensearchproject/opensearch:${OPENSEARCH_VERSION}
+    container_name: os-dc2
+    environment:
+      - OPENSEARCH_JAVA_OPTS=${OPENSEARCH_JAVA_OPTS}
+      - DISABLE_INSTALL_DEMO_CONFIG=true
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 65536
+        hard: 65536
+    volumes:
+      - ./config/os-dc2.yml:/usr/share/opensearch/config/opensearch.yml:ro
+      - ./certs:/usr/share/opensearch/config/certs:ro
+      - os-dc2-data:/usr/share/opensearch/data
+    ports:
+      - "9202:9200"
+    networks:
+      - opensearch-net
+
+  os-dr1:
+    image: opensearchproject/opensearch:${OPENSEARCH_VERSION}
+    container_name: os-dr1
+    environment:
+      - OPENSEARCH_JAVA_OPTS=${OPENSEARCH_JAVA_OPTS}
+      - DISABLE_INSTALL_DEMO_CONFIG=true
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 65536
+        hard: 65536
+    volumes:
+      - ./config/os-dr1.yml:/usr/share/opensearch/config/opensearch.yml:ro
+      - ./certs:/usr/share/opensearch/config/certs:ro
+      - os-dr1-data:/usr/share/opensearch/data
+    ports:
+      - "9203:9200"
+    networks:
+      - opensearch-net
+
+  haproxy:
+    image: haproxy:${HAPROXY_VERSION}
+    container_name: haproxy
+    depends_on:
+      - os-dc1
+      - os-dc2
+      - os-dr1
+    volumes:
+      - ./haproxy/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+      # HAProxy only receives the Root CA (never private keys) to verify backend TLS health checks
+      - ./certs/root-ca.pem:/usr/local/etc/haproxy/certs/root-ca.pem:ro
+    ports:
+      # Single client entrypoint for the OpenSearch cluster (HTTPS passthrough)
+      - "9200:9200"
+      # Live HAProxy stats dashboard (http://localhost:8404/stats)
+      - "8404:8404"
+    networks:
+      - opensearch-net
+
+volumes:
+  os-dc1-data:
+  os-dc2-data:
+  os-dr1-data:
+
+networks:
+  opensearch-net:
+    driver: bridge

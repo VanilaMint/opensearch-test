@@ -1,0 +1,81 @@
+# ---------------------------------------------------------------------------
+# OpenSearch node configuration: os-dc1 (Primary Data Center - Node 1)
+# Mounted to /usr/share/opensearch/config/opensearch.yml (mirrors RHEL 8 layout)
+# ---------------------------------------------------------------------------
+
+# All nodes must share the exact same cluster name to form a single cluster.
+cluster.name: opensearch-lab
+
+# Unique name for this node. Referenced in cluster.initial_cluster_manager_nodes
+# and shown in /_cat/nodes output.
+node.name: os-dc1
+
+# Node responsibilities:
+#   cluster_manager -> eligible for election and votes in quorum decisions
+#   data            -> stores index shards and handles search/indexing
+#   ingest          -> runs ingest pipelines before indexing documents
+node.roles: [ cluster_manager, data, ingest ]
+
+# Bind to all container interfaces so peer nodes, HAProxy, and host port
+# forwards can reach this node. On RHEL 8 VMs, set this to the node's LAN IP.
+network.host: 0.0.0.0
+
+# Explicit REST API port (clients and HAProxy connect here over HTTPS).
+http.port: 9200
+
+# Explicit inter-node transport port (cluster elections, gossip, and shard
+# replication happen here over mandatory mTLS, never over port 9200).
+transport.port: 9300
+
+# Peer hostnames/IPs contacted at startup to discover existing cluster members.
+discovery.seed_hosts: ["os-dc1", "os-dc2", "os-dr1"]
+
+# Nodes allowed to vote during the VERY FIRST cluster bootstrap to form an
+# initial quorum (2 of 3) and avoid split-brain. Ignored after first boot once
+# cluster state is persisted in the data volume.
+cluster.initial_cluster_manager_nodes: ["os-dc1", "os-dc2", "os-dr1"]
+
+# Lock JVM heap in RAM so Linux never swaps it to disk (swapping causes severe
+# GC pauses and false node-down failovers). Pairs with memlock ulimit in Compose.
+bootstrap.memory_lock: true
+
+# ---------------------------------------------------------------------------
+# Stage 2: Security Plugin - Node-to-Node mTLS (:9300) & Optional Client TLS (:9200)
+# Relative cert paths resolve from /usr/share/opensearch/config/ (or /etc/opensearch/ on RHEL 8).
+# ---------------------------------------------------------------------------
+
+# Transport layer (port 9300): mandatory mTLS between all cluster nodes.
+# Each node presents its own certificate and verifies peer certificates against
+# the shared Root CA and the plugins.security.nodes_dn allowlist below.
+plugins.security.ssl.transport.pemcert_filepath: certs/os-dc1.pem
+plugins.security.ssl.transport.pemkey_filepath: certs/os-dc1-key.pem
+plugins.security.ssl.transport.pemtrustedcas_filepath: certs/root-ca.pem
+# Disabled in Docker because container bridge IPs are dynamic (OpenSearch checks
+# peer transport IP against cert SANs); peers are still strictly verified via
+# Root CA + nodes_dn below. On RHEL 8 VMs with static IPs in SAN, set to true.
+plugins.security.ssl.transport.enforce_hostname_verification: false
+
+# HTTP / REST layer (port 9200): HTTPS with OPTIONAL client TLS (mTLS).
+# OPTIONAL is required so securityadmin.sh can authenticate with admin.pem over
+# port 9200, while regular clients (basic auth, curl -u, HAProxy health checks)
+# can still connect over HTTPS without presenting a client certificate.
+plugins.security.ssl.http.enabled: true
+plugins.security.ssl.http.pemcert_filepath: certs/os-dc1.pem
+plugins.security.ssl.http.pemkey_filepath: certs/os-dc1-key.pem
+plugins.security.ssl.http.pemtrustedcas_filepath: certs/root-ca.pem
+plugins.security.ssl.http.clientauth_mode: OPTIONAL
+
+# Peer node certificates allowed to join this cluster over transport mTLS.
+plugins.security.nodes_dn:
+  - "CN=os-dc1,OU=Cluster,O=OpenSearchLab,C=US"
+  - "CN=os-dc2,OU=Cluster,O=OpenSearchLab,C=US"
+  - "CN=os-dr1,OU=Cluster,O=OpenSearchLab,C=US"
+
+# Super-admin certificate trusted by securityadmin.sh (and admin REST mTLS).
+# Must NOT match plugins.security.nodes_dn above.
+plugins.security.authcz.admin_dn:
+  - "CN=admin,OU=Admin,O=OpenSearchLab,C=US"
+
+# Keep auto-initialization disabled so the .opendistro_security index is
+# explicitly initialized and managed via securityadmin.sh (mirrors RHEL 8).
+plugins.security.allow_default_init_securityindex: false
